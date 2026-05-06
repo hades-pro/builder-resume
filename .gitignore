@@ -19,18 +19,24 @@
 .DS_Store
 *.pem
 
+# env files
+.env*.local
+!.env.example
+.env
+
 # debug
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-
-# local env files
-.env*.local
-.env
+.pnpm-debug.log*
 
 # vercel
 .vercel
 
 # typescript
 *.tsbuildinfo
+<<<<<<< HEAD
 next-env.d.ts
+=======
+next-env.d.ts
+>>>>>>> c41fd036994950c1317c4cae4e980c7018935d2b
