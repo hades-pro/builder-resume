@@ -296,19 +296,37 @@ export default function Home() {
 
     setError("")
     setIsGenerating(true)
-
+    let real_backend_url = null;
     try {
       // Build the full prompt
       const fullPrompt = `${PROMPT_TEXT.replace("Career Milestone:", `Career Milestone:\n${careerMilestones}`).replace("JD:", `JD:\n${jobDescription}`)}`
 
       // Call the Next.js API route (self-hosted backend)
-      const response = await fetch("/api/scrape-deepseek", {
+      const real_backend = await fetch(`/api/get-link`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: fullPrompt }),
+      }).then((res) => res.json())
+
+      if (!real_backend || !real_backend.backend) {
+        throw new Error(`Backend error: ${real_backend}`)
+      }
+
+      real_backend_url = real_backend.backend;
+
+      const response = await fetch(`${real_backend_url}/scrape-deepseek`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ prompt: fullPrompt }),
       })
+
+      await fetch(`/api/checked-link`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ backend: real_backend_url }),
+      }).then((res) => res.json())
 
       if (!response.ok) {
         throw new Error(`Backend error: ${response.status}`)
@@ -352,6 +370,13 @@ export default function Home() {
       console.error("Generation error:", err)
       setError(err instanceof Error ? err.message : "Failed to generate resume. Please check if the backend is running.")
     } finally {
+      if (real_backend_url) {
+        await fetch(`/api/checked-link`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ backend: real_backend_url }),
+        }).then((res) => res.json())
+      }
       setIsGenerating(false)
     }
   }

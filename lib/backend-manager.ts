@@ -2,19 +2,19 @@
 export const BACKENDS = [
   "https://pdf-backend-sw75.onrender.com",
   "https://pdf-backend-sc0u.onrender.com",
-  "https://pdf-backend-0p97.onrender.com",
+  // "https://pdf-backend-0p97.onrender.com",
   "https://pdf-backend-6qla.onrender.com",
   "https://pdf-backend-32n1.onrender.com",
-  "https://pdf-backend-6731.onrender.com",
-  "https://pdf-backend-sycn.onrender.com",
+  // "https://pdf-backend-6731.onrender.com",
+  // "https://pdf-backend-sycn.onrender.com",
   "https://pdf-backend-dvjx.onrender.com",
-  "https://pdf-backend-fvqd.onrender.com",
+  // "https://pdf-backend-fvqd.onrender.com",
   "https://pdf-backend-1ye1.onrender.com",
   "https://pdf-backend-5iej.onrender.com",
   "https://pdf-backend-0vjn.onrender.com",
-  "https://pdf-backend-aa8d.onrender.com",
+  // "https://pdf-backend-aa8d.onrender.com",
   "https://pdf-backend-19ud.onrender.com",
-  "https://pdf-backend-bs4o.onrender.com",
+  // "https://pdf-backend-bs4o.onrender.com",
 ]
 
 // In-memory state for backend management
