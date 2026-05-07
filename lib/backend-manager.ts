@@ -12,6 +12,10 @@ export const BACKENDS = [
   "https://pdf-backend-1ye1.onrender.com",
   "https://pdf-backend-5iej.onrender.com",
   "https://pdf-backend-0vjn.onrender.com",
+  "https://pdf-backend-aa8d.onrender.com",
+  "https://pdf-backend-19ud.onrender.com",
+  "https://pdf-backend-bs4o.onrender.com",
+  "https://pdf-backend-oirj.onrender.com",
 ]
 
 // In-memory state for backend management
