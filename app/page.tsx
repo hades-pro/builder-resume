@@ -36,6 +36,8 @@ const STORAGE_KEY_EDUCATION = "resume_education"
 const STORAGE_KEY_CAREER_MILESTONES = "resume_career_milestones"
 const STORAGE_KEY_TEMPLATE = "resume_template"
 const STORAGE_KEY_SAVE_IN_FOLDER = "resume_save_in_folder"
+const STORAGE_KEY_COMPANY = "resume_company_name"
+const STORAGE_KEY_USE_COMPANY = "resume_use_company_name"
 
 const PROMPT_TEXT = `Before doing ANY processing, you MUST analyze the job description for the following conditions:
 
@@ -108,6 +110,7 @@ Iteration and ATS Optimization Loop
 Required JSON Output Format
 
 {
+"target_company": "...",
 "summary": "...",
 "skills": ["...", "..."],
 "workexperience": [
@@ -123,6 +126,11 @@ Required JSON Output Format
 ---
 
 Field Requirements
+
+target_company
+
+* Extract the company name from the job description exactly as written
+* If no company name is present, use ""
 
 Summary
 
@@ -197,7 +205,8 @@ export default function Home() {
   const [previewEditable, setPreviewEditable] = useState(false)
 
   const [companyName, setCompanyName] = useState("")
-  const [saveInFolder, setSaveInFolder] = useState(true)
+  const [useCompanyName, setUseCompanyName] = useState(false)
+  const [saveInFolder, setSaveInFolder] = useState(false)
   // const [promptOpen, setPromptOpen] = useState(false)
 
   // Load saved data on mount (prompt is no longer loaded from storage)
@@ -245,6 +254,18 @@ export default function Home() {
         setSaveInFolder(savedSaveInFolder === 'true')
       }
     }
+    const savedCompany = localStorage.getItem(STORAGE_KEY_COMPANY)
+    if (savedCompany) {
+      setCompanyName(savedCompany)
+    }
+    const savedUseCompany = localStorage.getItem(STORAGE_KEY_USE_COMPANY)
+    if (savedUseCompany !== null) {
+      try {
+        setUseCompanyName(JSON.parse(savedUseCompany))
+      } catch {
+        setUseCompanyName(savedUseCompany === 'true')
+      }
+    }
   }, [])
 
   // Prompt is no longer saved to localStorage
@@ -262,6 +283,8 @@ export default function Home() {
     localStorage.setItem(STORAGE_KEY_CAREER_MILESTONES, careerMilestones)
     localStorage.setItem(STORAGE_KEY_TEMPLATE, selectedTemplate)
     localStorage.setItem(STORAGE_KEY_SAVE_IN_FOLDER, JSON.stringify(saveInFolder))
+    localStorage.setItem(STORAGE_KEY_COMPANY, String(companyName || ''))
+    localStorage.setItem(STORAGE_KEY_USE_COMPANY, JSON.stringify(useCompanyName))
     setSettingsOpen(false)
   }
 
@@ -294,27 +317,19 @@ export default function Home() {
       return
     }
 
-    setError("")
     setIsGenerating(true)
-    let real_backend_url = null;
+    setError("")
+
+    let backendUrl: string | null = null
+
     try {
-      // Build the full prompt
-      const fullPrompt = `${PROMPT_TEXT.replace("Career Milestone:", `Career Milestone:\n${careerMilestones}`).replace("JD:", `JD:\n${jobDescription}`)}`
+      // Build prompt once
+      const fullPrompt = PROMPT_TEXT
+        .replace("Career Milestone:", `Career Milestone:\n${careerMilestones}`)
+        .replace("JD:", `JD:\n${jobDescription}`)
 
-      // Call the Next.js API route (self-hosted backend)
-      const real_backend = await fetch(`/api/get-link`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt: fullPrompt }),
-      }).then((res) => res.json())
-
-      if (!real_backend || !real_backend.backend) {
-        throw new Error(`Backend error: ${real_backend}`)
-      }
-
-      real_backend_url = real_backend.backend;
-
-      const response = await fetch(`${real_backend_url}/scrape-deepseek`, {
+      // Get backend URL
+      const backendRes = await fetch("/api/get-link", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -322,61 +337,106 @@ export default function Home() {
         body: JSON.stringify({ prompt: fullPrompt }),
       })
 
-      await fetch(`/api/checked-link`, {
+      if (!backendRes.ok) {
+        throw new Error("Failed to get backend server")
+      }
+
+      const { backend } = await backendRes.json()
+
+      if (!backend) {
+        throw new Error("No backend available")
+      }
+
+      backendUrl = backend
+
+      // Generate resume
+      const response = await fetch(`${backendUrl}/scrape-deepseek`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ backend: real_backend_url }),
-      }).then((res) => res.json())
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ prompt: fullPrompt }),
+      })
 
       if (!response.ok) {
-        throw new Error(`Backend error: ${response.status}`)
+        throw new Error(`Generation failed (${response.status})`)
       }
 
       const data = await response.json()
-      console.log("Raw response from backend:", data)
-      const generatedContent = data.tailored_resume || data.text || data.result || ""
+
+      console.log("Backend response:", data)
+
+      const generatedContent =
+        data?.tailored_resume ||
+        data?.text ||
+        data?.result
 
       if (!generatedContent) {
-        throw new Error("No response received from backend")
+        throw new Error("Empty response from backend")
       }
 
-      const cleaned = generatedContent.slice(
-        generatedContent.indexOf('{'),
-        generatedContent.lastIndexOf('}') + 1
-      );
-      // Parse the generated resume content
-      const parsed = JSON.parse(cleaned)
-      console.log("title:", parsed.title)
-      console.log("error:", parsed.error)
+      // Extract valid JSON safely
+      const start = generatedContent.indexOf("{")
+      const end = generatedContent.lastIndexOf("}")
+
+      if (start === -1 || end === -1) {
+        throw new Error("Invalid JSON format received")
+      }
+
+      const parsed = JSON.parse(
+        generatedContent.slice(start, end + 1)
+      )
+
+      console.log("Parsed response:", parsed)
 
       if (parsed.error) {
-        const msg = String(parsed.error)
-        toast({ title: "Generation error", description: msg })
-        setError(`Generation error: ${msg}`)
-        return
+        throw new Error(parsed.error)
       }
+
+      handleSetCompanyName(parsed.target_company || "")
 
       const fullResumeData: ResumeData = {
         personalInfo,
         education,
-        summary: parsed.summary || "",
-        skills: parsed.skills || [],
-        workexperience: parsed.workexperience || [],
+        summary: parsed.summary ?? "",
+        skills: parsed.skills ?? [],
+        workexperience: parsed.workexperience ?? [],
       }
 
       setResumeData(fullResumeData)
       setPreviewOpen(true)
+
     } catch (err) {
       console.error("Generation error:", err)
-      setError(err instanceof Error ? err.message : "Failed to generate resume. Please check if the backend is running.")
+
+      const message =
+        err instanceof Error
+          ? err.message
+          : "Failed to generate resume"
+
+      setError(message)
+
+      toast({
+        title: "Generation Error",
+        description: message,
+      })
+
     } finally {
-      if (real_backend_url) {
-        await fetch(`/api/checked-link`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ backend: real_backend_url }),
-        }).then((res) => res.json())
+      // Mark backend checked/released
+      if (backendUrl) {
+        try {
+          await fetch("/api/checked-link", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+            },
+            body: JSON.stringify({ backend: backendUrl }),
+          })
+        } catch (cleanupErr) {
+          console.error("Cleanup error:", cleanupErr)
+        }
       }
+
       setIsGenerating(false)
     }
   }
@@ -385,16 +445,18 @@ export default function Home() {
     if (!resumeData) return
 
     try {
-      const { generateResumePDF } = await import("@/lib/generate-pdf")
-      // const filename = `${personalInfo.fullName.replace(/\s+/g, "_")}_Resume.pdf`
-      // Build a safe folder name: MM-DD-YYYY - CompanyName
+      const { generateResumePDF } = await import("@/lib/pdf-templates")
+      // Build a safe folder name: YYYY-MM-DD_HH-MM-SS - CompanyName
       const now = new Date()
+      const hh = String(now.getHours()).padStart(2, "0")
+      const mm1 = String(now.getMinutes()).padStart(2, "0")
+      const ss = String(now.getSeconds()).padStart(2, "0")
       const mm = String(now.getMonth() + 1).padStart(2, "0")
       const dd = String(now.getDate()).padStart(2, "0")
       const yyyy = String(now.getFullYear())
-      const safeCompany = companyName?.trim() ? companyName.trim().replace(/[^a-zA-Z0-9 _-]/g, "_") : ""
-      // folderName shown to user as mm-dd-yyyy - Company, but use safe folder string for actual creation
-      const safeFolder = `${mm}-${dd}-${yyyy}${safeCompany ? ` - ${safeCompany}` : ""}`
+      const safeCompany = useCompanyName && companyName?.trim() ? companyName.trim().replace(/[^a-zA-Z0-9 _-]/g, "_") : ""
+      // folderName shown to user as YYYY-MM-DD_HH-MM-SS - Company, use this for creation
+      const safeFolder = `${yyyy}-${mm}-${dd}_${hh}-${mm1}-${ss}${safeCompany ? ` - ${safeCompany}` : ""}`
 
       console.log(saveInFolder)
       if (saveInFolder) {
@@ -403,7 +465,7 @@ export default function Home() {
           ? String(personalInfo.fullName).trim().replace(/[^a-zA-Z0-9 _-]/g, "_")
           : "resume"
         const filename = `${safeFullName}.pdf`
-        await generateResumePDF(resumeData, filename, saveInFolder, safeFolder, safeCompany)
+        await generateResumePDF(resumeData, filename, saveInFolder, selectedTemplate, safeFolder)
       } else {
         // Download as a single file: "Full Name - TargetCompany.pdf"
         const safeFullName = personalInfo.fullName
@@ -413,7 +475,7 @@ export default function Home() {
         const filename = safeCompanyPart
           ? `${safeFullName} - ${safeCompanyPart}.pdf`
           : `${safeFullName}.pdf`
-        await generateResumePDF(resumeData, filename, saveInFolder)
+        await generateResumePDF(resumeData, filename, saveInFolder, selectedTemplate)
       }
     } catch (error) {
       console.error("PDF generation error:", error)
@@ -657,17 +719,30 @@ Software Engineer, 09/2015 - 09/2019
                 value={selectedTemplate}
                 onChange={setSelectedTemplate}
               />
-              <div className="mt-4">
-                <h3 className="text-sm font-medium mb-3">Download Options</h3>
-                <p className="text-xs text-muted-foreground mb-3">Control how the generated PDF is saved.</p>
-                <div className="flex items-center gap-3">
-                  <Checkbox
-                    checked={saveInFolder}
-                    onCheckedChange={(v) => setSaveInFolder(Boolean(v))}
-                  />
-                  <div>
-                    <div className="text-sm font-medium">Save inside dated folder (mm-dd-yyyy - Target Company Name)</div>
-                    <p className="text-xs text-muted-foreground">When enabled, the PDF will be saved inside a dated folder. When disabled, it will download as a single file named &quot;Full Name - TargetCompany.pdf&quot;.</p>
+            </div>
+
+            {/* Download Options */}
+            <div>
+              <h3 className="text-sm font-medium mb-3">Download Options</h3>
+              <div className="flex items-center gap-3">
+                <Checkbox
+                  checked={saveInFolder}
+                  onCheckedChange={(v) => setSaveInFolder(Boolean(v))}
+                />
+                <div>
+                  <div className="text-sm font-medium">Save inside dated folder (mm-dd-yyyy - Target Company Name)</div>
+                  <p className="text-xs text-muted-foreground">When enabled, the PDF will be saved inside a dated folder. When disabled, it will download as a single file..</p>
+                </div>
+                <div className="mt-4 space-y-3">
+                  <div className="flex items-center gap-3">
+                    <Checkbox
+                      checked={useCompanyName}
+                      onCheckedChange={(v) => setUseCompanyName(Boolean(v))}
+                    />
+                    <div>
+                      <div className="text-sm font-medium">Include company name in folder/file name</div>
+                      <p className="text-xs text-muted-foreground">When enabled, the target company name will be appended to folder and file names where applicable.</p>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -712,21 +787,23 @@ Software Engineer, 09/2015 - 09/2019
             <Button variant="outline" onClick={() => handlePreviewEditable()}>
               {previewEditable ? "Done" : "Edit"}
             </Button>
-            <div className="flex items-center gap-4 max-w-xl">
-              <Label
-                className="w-40 text-sm font-medium text-gray-700"
-              >
-                Target Company Name
-              </Label>
+            {useCompanyName && (
+              <div className="flex items-center gap-4 max-w-xl">
+                <Label
+                  className="w-40 text-sm font-medium text-gray-700"
+                >
+                  Target Company Name
+                </Label>
 
-              <Input
-                id="companyName"
-                value={companyName}
-                onChange={(e) => handleSetCompanyName(e.target.value)}
-                placeholder="Enter target company name"
-                className="flex-1 rounded-xl border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition"
-              />
-            </div>
+                <Input
+                  id="companyName"
+                  value={companyName}
+                  onChange={(e) => handleSetCompanyName(e.target.value)}
+                  placeholder="Enter target company name"
+                  className="flex-1 rounded-xl border-gray-300 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 transition"
+                />
+              </div>
+            )}
             <Button onClick={handleDownloadPDF}>
               <FileDown className="h-4 w-4 mr-2" />
               Download PDF
@@ -735,40 +812,6 @@ Software Engineer, 09/2015 - 09/2019
         </DialogContent>
       </Dialog>
 
-      {/* Prompt Modal (read-only) */}
-      {/* <Dialog open={promptOpen} onOpenChange={setPromptOpen}>
-        <DialogContent className="sm:max-w-3xl max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>Resume Tailoring Prompt</DialogTitle>
-            <DialogDescription>
-              This is the prompt used for resume generation. Editing is disabled.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="my-4">
-            <Textarea
-              className="min-h-[300px] font-mono text-sm"
-              value={PROMPT_TEXT}
-              readOnly
-              placeholder="Prompt is read-only."
-            />
-          </div>
-
-          <DialogFooter>
-            <Button
-              variant="outline"
-              onClick={() => {
-                navigator.clipboard.writeText(PROMPT_TEXT)
-              }}
-            >
-              Copy to Clipboard
-            </Button>
-            <Button onClick={() => setPromptOpen(false)}>
-              Close
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog> */}
     </main>
   )
 }
